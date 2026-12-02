@@ -1,0 +1,31 @@
+# Ambiente virtual
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Variáveis de ambiente / segredos
+.env
+
+# Dados brutos (mantém só a pasta)
+data/raw/*
+!data/raw/.gitkeep
+
+# Modelos treinados
+models/*.pkl
+
+# IDE / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
