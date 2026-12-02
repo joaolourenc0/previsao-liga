@@ -16,6 +16,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 INPUT_FILE = ROOT / "data" / "processed" / "matches.csv"
 OUTPUT_FILE = ROOT / "data" / "processed" / "features.csv"
+ELO_HISTORY_FILE = ROOT / "data" / "processed" / "elo_history.csv"
 
 WINDOW = 5
 ELO_START = 1500.0
@@ -95,16 +96,20 @@ def compute_form(long: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([long[["match_id", "is_home"]], general, specific], axis=1)
 
 
-def compute_elo(df: pd.DataFrame) -> pd.DataFrame:
-    """Elo pré-jogo, atualizado jogo a jogo.
+def run_elo(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, float]]:
+    """Corre o Elo jogo a jogo.
 
     Promovidas entram com o Elo médio (no fim da época anterior) das equipas
     despromovidas nessa época. Na primeira época todas começam em 1500.
+
+    Devolve (Elo pré-jogo por jogo, histórico do Elo pós-jogo por equipa,
+    ratings atuais).
     """
     ratings: dict[str, float] = {}
     seasons = sorted(df["Season"].unique())
     home_elo = np.empty(len(df))
     away_elo = np.empty(len(df))
+    history = []
 
     for i, season in enumerate(seasons):
         idx = df.index[df.Season == season]
@@ -130,8 +135,43 @@ def compute_elo(df: pd.DataFrame) -> pd.DataFrame:
             delta = ELO_K * (score_h - expected_h)
             ratings[h] = rh + delta
             ratings[a] = ra - delta
+            date = df.at[j, "Date"]
+            history.append((date, season, h, ratings[h]))
+            history.append((date, season, a, ratings[a]))
 
-    return pd.DataFrame({"home_elo": home_elo, "away_elo": away_elo}, index=df.index)
+    pre = pd.DataFrame({"home_elo": home_elo, "away_elo": away_elo}, index=df.index)
+    hist = pd.DataFrame(history, columns=["Date", "Season", "team", "elo"])
+    return pre, hist, ratings
+
+
+def compute_elo(df: pd.DataFrame) -> pd.DataFrame:
+    """Elo pré-jogo de cada equipa (home_elo, away_elo)."""
+    return run_elo(df)[0]
+
+
+# Diferenças casa - fora: nome da coluna -> feature base (home_X - away_X)
+DIFF_PAIRS = {
+    "elo_diff": "elo",
+    "form_pts_diff": "form_pts",
+    "form_gf_diff": "form_gf",
+    "form_ga_diff": "form_ga",
+    "venue_pts_diff": "venue_pts",
+    "venue_gf_diff": "venue_gf",
+    "venue_ga_diff": "venue_ga",
+    "form_shots_for_diff": "form_shots_for",
+    "form_shots_against_diff": "form_shots_against",
+    "form_sot_for_diff": "form_sot_for",
+    "form_sot_against_diff": "form_sot_against",
+}
+
+
+def add_diffs_and_history_flag(out: pd.DataFrame) -> pd.DataFrame:
+    for name, base in DIFF_PAIRS.items():
+        out[name] = out[f"home_{base}"] - out[f"away_{base}"]
+    history_cols = [c for c in out.columns
+                    if c.startswith(("home_", "away_")) and not c.endswith("elo")]
+    out["enough_history"] = out[history_cols].notna().all(axis=1)
+    return out
 
 
 def implied_probs(df: pd.DataFrame) -> pd.DataFrame:
@@ -154,27 +194,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     out = out.join(home).join(away)
     out = out.join(compute_elo(df).set_index(df.match_id))
 
-    # Diferenças casa - fora
-    diff_pairs = {
-        "elo_diff": "elo",
-        "form_pts_diff": "form_pts",
-        "form_gf_diff": "form_gf",
-        "form_ga_diff": "form_ga",
-        "venue_pts_diff": "venue_pts",
-        "venue_gf_diff": "venue_gf",
-        "venue_ga_diff": "venue_ga",
-        "form_shots_for_diff": "form_shots_for",
-        "form_shots_against_diff": "form_shots_against",
-        "form_sot_for_diff": "form_sot_for",
-        "form_sot_against_diff": "form_sot_against",
-    }
-    for name, base in diff_pairs.items():
-        out[name] = out[f"home_{base}"] - out[f"away_{base}"]
-
-    history_cols = [c for c in out.columns
-                    if c.startswith(("home_", "away_")) and not c.endswith("elo")]
-    out["enough_history"] = out[history_cols].notna().all(axis=1)
-
+    out = add_diffs_and_history_flag(out)
     out = out.join(implied_probs(df).set_index(df.match_id))
     out["FTR"] = df.set_index("match_id")["FTR"]
     return out.reset_index()
@@ -186,6 +206,11 @@ def main() -> None:
     features.to_csv(OUTPUT_FILE, index=False)
     print(f"{len(features)} linhas x {features.shape[1]} colunas -> "
           f"{OUTPUT_FILE.relative_to(ROOT)}")
+
+    # Histórico do Elo pós-jogo (para o dashboard; não é usado como feature)
+    _, history, _ = run_elo(matches)
+    history.to_csv(ELO_HISTORY_FILE, index=False)
+    print(f"Histórico do Elo -> {ELO_HISTORY_FILE.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

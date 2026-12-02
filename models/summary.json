@@ -1,0 +1,27 @@
+{
+  "best_model": "Regressão logística",
+  "params": "C=0.003",
+  "train_seasons": [
+    "2017/18",
+    "2018/19",
+    "2019/20",
+    "2020/21",
+    "2021/22",
+    "2022/23",
+    "2023/24"
+  ],
+  "val_season": "2024/25",
+  "test_season": "2025/26",
+  "top_features": {
+    "elo_diff": 0.1024,
+    "home_elo": 0.0964,
+    "away_elo": 0.0749,
+    "away_form_shots_for": 0.0443,
+    "home_form_shots_against": 0.0436,
+    "form_shots_for_diff": 0.0423,
+    "away_venue_ga": 0.0381,
+    "form_shots_against_diff": 0.0355,
+    "away_form_shots_against": 0.0348,
+    "home_form_shots_for": 0.0341
+  }
+}

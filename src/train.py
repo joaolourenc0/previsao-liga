@@ -14,6 +14,7 @@ Uso:
     python src/train.py
 """
 
+import json
 from itertools import product
 from pathlib import Path
 
@@ -34,6 +35,8 @@ FEATURES_FILE = ROOT / "data" / "processed" / "features.csv"
 MODELS_DIR = ROOT / "models"
 MODEL_FILE = MODELS_DIR / "best_model.pkl"
 RESULTS_FILE = MODELS_DIR / "results.csv"
+EVAL_PREDICTIONS_FILE = MODELS_DIR / "eval_predictions.csv"
+SUMMARY_FILE = MODELS_DIR / "summary.json"
 
 TRAIN_SEASONS = [f"{y}/{(y + 1) % 100:02d}" for y in range(2017, 2024)]
 VAL_SEASON = "2024/25"
@@ -149,12 +152,20 @@ def main() -> None:
 
     rows = []
     fitted = {}
+    eval_preds = []  # probabilidades por jogo, para a calibração no dashboard
+
+    def keep(name: str, split: str, part: pd.DataFrame, proba: np.ndarray) -> None:
+        eval_preds.append(pd.DataFrame({
+            "modelo": name, "conjunto": split, "match_id": part.match_id.to_numpy(),
+            "FTR": part.FTR.to_numpy(), "prob_H": proba[:, 0], "prob_D": proba[:, 1],
+            "prob_A": proba[:, 2]}))
 
     # Bet365: não há nada a treinar
     for split, part in [("validação", val), ("teste", test)]:
+        proba = part[ODDS_COLS].to_numpy()
         rows.append({"modelo": "Bet365 (odds implícitas)", "params": "-", "conjunto": split,
-                     **evaluate(y["val" if split == "validação" else "test"],
-                                part[ODDS_COLS].to_numpy())})
+                     **evaluate(y["val" if split == "validação" else "test"], proba)})
+        keep("Bet365 (odds implícitas)", split, part, proba)
 
     for name, cols, grid in candidates(features):
         # 1) escolher hiperparâmetros pelo log loss na validação
@@ -164,14 +175,16 @@ def main() -> None:
             model.fit(train[cols], y["train"])
             score = evaluate(y["val"], model.predict_proba(val[cols]))
             if best is None or score["log_loss"] < best[2]["log_loss"]:
-                best = (params, est, score)
-        params, est, val_score = best
+                best = (params, est, score, model.predict_proba(val[cols]))
+        params, est, val_score, val_proba = best
+        keep(name, "validação", val, val_proba)
         rows.append({"modelo": name, "params": params, "conjunto": "validação", **val_score})
 
         # 2) reajustar em treino + validação e avaliar no teste (uma vez)
         final = clone(est) if not isinstance(est, AlwaysHome) else AlwaysHome()
         final.fit(train_val[cols], y["train_val"])
         test_proba = final.predict_proba(test[cols])
+        keep(name, "teste", test, test_proba)
         rows.append({"modelo": name, "params": params, "conjunto": "teste",
                      **evaluate(y["test"], test_proba)})
         fitted[name] = {"model": final, "features": cols, "params": params,
@@ -210,6 +223,12 @@ def main() -> None:
                  "features": best["features"], "classes": CLASSES,
                  "trained_on": TRAIN_SEASONS + [VAL_SEASON]}, MODEL_FILE)
     results.to_csv(RESULTS_FILE, index=False)
+    pd.concat(eval_preds, ignore_index=True).to_csv(EVAL_PREDICTIONS_FILE, index=False)
+    summary = {"best_model": best_name, "params": best["params"],
+               "train_seasons": TRAIN_SEASONS, "val_season": VAL_SEASON,
+               "test_season": TEST_SEASON,
+               "top_features": imp.head(10).round(4).to_dict()}
+    SUMMARY_FILE.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\nModelo guardado em {MODEL_FILE.relative_to(ROOT)}; "
           f"métricas em {RESULTS_FILE.relative_to(ROOT)}")
 
