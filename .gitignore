@@ -23,6 +23,8 @@ data/raw/*
 
 # Modelos treinados
 models/*.pkl
+# exceção: configuração do melhor modelo, usada por src/predict.py (5 KB)
+!models/best_model.pkl
 
 # IDE / SO
 .vscode/
